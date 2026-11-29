@@ -832,6 +832,25 @@ extension UInt64 {
     (0x39, 0x35), (0x39, 0x36), (0x39, 0x37), (0x39, 0x38), (0x39, 0x39),
   ]
 
+  // Eight ASCII digits in byte order.
+  @inlinable
+  @inline(always)
+  internal var __ascii: UInt64 {
+    assert(self < 100_000_000)
+    let (q, r) = quotientAndRemainder(dividingBy: 10_000)
+    let a = q | (r &<< 32)
+    // Divide two 32-bit lanes by 100, then four 16-bit lanes by 10.
+    let hundreds = ((a &* 0x28f6) &>> 20) & 0x0000_007f_0000_007f
+    let b = hundreds | ((a &- hundreds &* 100) &<< 16)
+    let tens = ((b &* 0x67) &>> 10) & 0x000f_000f_000f_000f
+    let c = tens | ((b &- tens &* 10) &<< 8)
+    let result = c | 0x3030_3030_3030_3030
+    // Little endian only by policy.
+    // (To support a big-endian host, return `result.littleEndian` instead.)
+    assert(result == result.littleEndian)
+    return result
+  }
+
   @unsafe
   @inlinable
   @inline(always)
@@ -890,15 +909,38 @@ extension Decimal128: CustomStringConvertible {
 
     var endOffset = 40
     var startOffset: Int
-    if c <= 0xFFFF_FFFF_FFFF_FFFF /* UInt64.max */ {
+    if c < 10_000_000_000_000_000 /* 1e16 */ {
       startOffset = unsafe UInt64(truncatingIfNeeded: c)
         ._ascii(&buffer, uncheckedEndOffset: endOffset)
     } else {
-      let (q, r) = c._quotientAndRemainder(dividingBy1e: 19)
-      unsafe UInt64(truncatingIfNeeded: r)
-        ._ascii(&buffer, uncheckedEndOffset: endOffset)
-      startOffset = unsafe UInt64(truncatingIfNeeded: q)
-        ._ascii(&buffer, uncheckedEndOffset: endOffset &- 19)
+      let (q, r) = c.__quotientAndRemainder(dividingBy1e: 16)
+      let q0 = UInt64(truncatingIfNeeded: q) // At most 18 digits.
+      let r0 = UInt64(truncatingIfNeeded: r) // Exactly 16 digits.
+
+      let (q1, r1) = r0.quotientAndRemainder(dividingBy: 100_000_000)
+      unsafe buffer.storeBytes(
+        of: r1.__ascii,
+        toUncheckedByteOffset: endOffset &- 8,
+        as: UInt64.self)
+      unsafe buffer.storeBytes(
+        of: q1.__ascii,
+        toUncheckedByteOffset: endOffset &- 16,
+        as: UInt64.self)
+      let (q2, r2) = q0.quotientAndRemainder(dividingBy: 100_000_000)
+      let (q3, r3) = q2.quotientAndRemainder(dividingBy: 100_000_000)
+      unsafe buffer.storeBytes(
+        of: r2.__ascii,
+        toUncheckedByteOffset: endOffset &- 24,
+        as: UInt64.self)
+      unsafe buffer.storeBytes(
+        of: r3.__ascii,
+        toUncheckedByteOffset: endOffset &- 32,
+        as: UInt64.self)
+      unsafe buffer.storeBytes(
+        of: UInt64._asciiDigits[unchecked: Int(truncatingIfNeeded: q3)],
+        toUncheckedByteOffset: endOffset &- 34,
+        as: (UInt8, UInt8).self)
+      startOffset = endOffset &- (c._commonLogarithm &+ 1)
     }
     let count = endOffset &- startOffset
     let quantumExponent = Int(exponentBitPattern) &- 6176
@@ -922,8 +964,24 @@ extension Decimal128: CustomStringConvertible {
       unsafe x._ascii(&buffer, uncheckedEndOffset: endOffset)
     }
     if let separatorOffset {
-      for i in startOffset...separatorOffset {
-        unsafe buffer[unchecked: i &- 1] = buffer[unchecked: i]
+      if separatorOffset &- startOffset &+ 1 >= 8 {
+        // No more than 16 digits ever need to be moved.
+        let head = unsafe buffer.unsafeLoadUnaligned(
+          fromUncheckedByteOffset: startOffset, as: UInt64.self)
+        let tail = unsafe buffer.unsafeLoadUnaligned(
+          fromUncheckedByteOffset: separatorOffset &- 7, as: UInt64.self)
+        unsafe buffer.storeBytes(
+          of: tail,
+          toUncheckedByteOffset: separatorOffset &- 8,
+          as: UInt64.self)
+        unsafe buffer.storeBytes(
+          of: head,
+          toUncheckedByteOffset: startOffset &- 1,
+          as: UInt64.self)
+      } else {
+        for i in startOffset...separatorOffset {
+          unsafe buffer[unchecked: i &- 1] = buffer[unchecked: i]
+        }
       }
       startOffset &-= 1
       unsafe buffer[unchecked: separatorOffset] = 46 /* '.' */
@@ -1132,6 +1190,7 @@ extension Decimal128: LosslessStringConvertible {
         fromUncheckedByteOffset: index,
         as: UInt32.self)
       // Little endian only by policy.
+      // To support a big-endian host, wrap the load in `UInt32(littleEndian:)`.
       assert(tetrad == UInt32(littleEndian: tetrad))
       // Ensure all bytes of the tetrad are contained in '0'...'9'.
       guard

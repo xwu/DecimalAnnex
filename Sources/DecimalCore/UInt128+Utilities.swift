@@ -136,7 +136,8 @@ extension UInt128 {
   // Division by constant integer using multiplication and shift
   // (cf. Granlund and Montgomery, 1994).
   @inlinable
-  internal func _quotientAndRemainder(
+  @inline(always)
+  internal func __quotientAndRemainder(
     dividingBy1e exponent: Int
   ) -> (quotient: Self, remainder: Self) {
     guard exponent != 0 else {
@@ -147,6 +148,15 @@ extension UInt128 {
       (self &>> exponent)._multipliedFullWidth(by: multiplier).high &>> shift
     let r = unsafe self &- q &* ._exp10[unchecked: exponent]
     return (q, r)
+  }
+
+  // A wrapper for division by constant integer using multiplication and shift
+  // that isn't always inlined.
+  @inlinable
+  internal func _quotientAndRemainder(
+    dividingBy1e exponent: Int
+  ) -> (quotient: Self, remainder: Self) {
+    __quotientAndRemainder(dividingBy1e: exponent)
   }
 
   @inlinable
