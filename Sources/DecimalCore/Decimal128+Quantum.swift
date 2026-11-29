@@ -42,6 +42,53 @@ extension Decimal128 {
     rounding rule: _DecimalFloatingPointRoundingRule,
     _ flags: inout DecimalFloatingPointStatusFlags
   ) -> Decimal128 {
+    @inline(always)
+    func finish<
+      U: FixedWidthInteger & UnsignedInteger
+    >(_ q: U, _ r: U, _ half: U) -> UInt128 {
+      let nextAway: Bool =
+        switch rule {
+        case .toNearestOrEven:
+          r &+ (q & 1) > half
+        case .toNearestOrAwayFromZero:
+          r >= half
+        case .towardZero:
+          false
+        case .awayFromZero:
+          r != 0
+        case .down:
+          r != 0 && _isSignMinus
+        case .up:
+          r != 0 && !_isSignMinus
+        @unknown default:
+          fatalError("Unknown rounding rule.")
+        }
+      _raise(r != 0 ? .inexact : [], in: &flags)
+      return UInt128(truncatingIfNeeded: q &+ (nextAway ? 1 : 0))
+    }
+
+    // Fast path. Purely an optimization.
+    do {
+      // See `exponentBitPattern`:
+      let e = Int(truncatingIfNeeded: bitPattern &>> 113) & 0x3fff
+      let oe = Int(truncatingIfNeeded: other.bitPattern &>> 113) & 0x3fff
+      let n = e &- oe
+      // See `significandBitPattern`:
+      let c = bitPattern & ((1 &<< 113) &- 1)
+      if max(e, oe) <= 0x2fff // Neither combination field starts `0b11...`.
+        && n >= -19 && n < 0 && c <= 0xffff_ffff_ffff_ffff /* UInt64.max */
+      {
+        let divisor =
+          unsafe UInt64(truncatingIfNeeded: UInt128._exp10[unchecked: -n])
+        let (q, r) =
+          UInt64(truncatingIfNeeded: c)
+            .quotientAndRemainder(dividingBy: divisor)
+        let c_ = finish(q, r, divisor &>> 1)
+        let x = (bitPattern & (1 &<< 127)) | (UInt128(oe) &<< 113) | c_
+        return Self(bitPattern: x)
+      }
+    }
+
     guard isFinite && other.isFinite else {
       if isSignalingNaN {
         _raise(.invalid, in: &flags)
@@ -80,51 +127,15 @@ extension Decimal128 {
         return .nan
       }
       c &*= unsafe ._exp10[unchecked: n]
-    } else {
-      @inline(always)
-      func finish<
-        U: FixedWidthInteger & UnsignedInteger
-      >(_ q: U, _ r: U, _ half: U) -> UInt128 {
-        let nextAway: Bool =
-          switch rule {
-          case .toNearestOrEven:
-            r &+ (q & 1) > half
-          case .toNearestOrAwayFromZero:
-            r >= half
-          case .towardZero:
-            false
-          case .awayFromZero:
-            r != 0
-          case .down:
-            r != 0 && _isSignMinus
-          case .up:
-            r != 0 && !_isSignMinus
-          @unknown default:
-            fatalError("Unknown rounding rule.")
-          }
-        _raise(r != 0 ? .inexact : [], in: &flags)
-        return UInt128(truncatingIfNeeded: q &+ (nextAway ? 1 : 0))
-      }
-
-      // The condition `n >= -19 && c <= 0xffff_ffff_ffff_ffff`,
-      // expressed so as to emit only one branch:
-      if (UInt128(truncatingIfNeeded: -n) | ((c &>> 64) &<< 15)) <= 19 {
-        let divisor =
-          unsafe UInt64(truncatingIfNeeded: UInt128._exp10[unchecked: -n])
-        let (q, r) =
-          UInt64(truncatingIfNeeded: c)
-            .quotientAndRemainder(dividingBy: divisor)
-        c = finish(q, r, divisor &>> 1)
-      } else if n >= -34 {
-        let (q, r) = c.__quotientAndRemainder(dividingBy1e: -n)
-        if r == 0 {
-          c = q
-        } else {
-          c = unsafe finish(q, r, UInt128._exp10[unchecked: -n] &>> 1)
-        }
+    } else if n >= -34 {
+      let (q, r) = c.__quotientAndRemainder(dividingBy1e: -n)
+      if r == 0 {
+        c = q
       } else {
-        c = finish(0, c, ._1e34)
+        c = unsafe finish(q, r, UInt128._exp10[unchecked: -n] &>> 1)
       }
+    } else {
+      c = finish(0, c, ._1e34)
     }
     let x = (bitPattern & (1 &<< 127)) | (UInt128(oe) &<< 113) | c
     return Self(bitPattern: x)
