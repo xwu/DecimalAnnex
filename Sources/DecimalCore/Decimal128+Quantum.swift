@@ -116,7 +116,7 @@ extension Decimal128 {
             .quotientAndRemainder(dividingBy: divisor)
         c = finish(q, r, divisor &>> 1)
       } else if n >= -34 {
-        let (q, r) = c._quotientAndRemainder(dividingBy1e: -n)
+        let (q, r) = c.__quotientAndRemainder(dividingBy1e: -n)
         if r == 0 {
           c = q
         } else {

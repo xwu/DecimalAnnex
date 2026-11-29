@@ -1457,7 +1457,7 @@ extension Decimal128 {
       return self
     }
     if q >= -34 && c != 0 {
-      let (quo, rem) = c._quotientAndRemainder(dividingBy1e: -q)
+      let (quo, rem) = c.__quotientAndRemainder(dividingBy1e: -q)
       return unsafe finish(quo, rem, UInt128._exp10[unchecked: -q] &>> 1)
     }
     return finish(0, c, ._1e34)

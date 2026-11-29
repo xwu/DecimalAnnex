@@ -453,7 +453,7 @@ extension Decimal128: AdditiveArithmetic {
       var divisor: UInt128 = unsafe ._exp10[unchecked: n]
       var (q, r) = c2 < divisor
         ? (0, c2)
-        : c2._quotientAndRemainder(dividingBy1e: n)
+        : c2.__quotientAndRemainder(dividingBy1e: n)
       if isSignMinus == rhs._isSignMinus {
         q = c1 &+ q
       } else {
@@ -474,7 +474,7 @@ extension Decimal128: AdditiveArithmetic {
         // Recover one digit if necessary.
         if q < ._1e33 {
           let digit: UInt128
-          (digit, r) = r._quotientAndRemainder(dividingBy1e: n &- 1)
+          (digit, r) = r.__quotientAndRemainder(dividingBy1e: n &- 1)
           q = q &* 10 &+ digit
           divisor = unsafe ._exp10[unchecked: n &- 1]
           e &-= 1
