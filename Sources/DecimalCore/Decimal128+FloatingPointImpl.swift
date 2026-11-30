@@ -983,43 +983,61 @@ extension Decimal128 {
     dividingBy divisor: Decimal128,
     _ flags: inout DecimalFloatingPointStatusFlags
   ) -> Decimal128 {
-    var x = self, y = divisor
-
     // A fast path for certain 'everyday' values. Purely an optimization.
-    do {
-      // See `significandBitPattern`:
-      let cx = x.bitPattern & ((1 &<< 113) &- 1)
-      let cy = y.bitPattern & ((1 &<< 113) &- 1)
-      // See `exponentBitPattern`:
-      let ex = Int(truncatingIfNeeded: x.bitPattern &>> 113) & 0x3fff
-      let ey = Int(truncatingIfNeeded: y.bitPattern &>> 113) & 0x3fff
-      let delta = ex &- ey
-      if (cx | cy) <= 0xffff_ffff_ffff_ffff /* UInt64.max */
-        && max(ex, ey) <= 0x2fff // Neither combination field starts `0b11...`.
-        && delta.magnitude <= 19 && cy != 0
-      {
-        let cx64 = UInt64(truncatingIfNeeded: cx)
-        let cy64 = UInt64(truncatingIfNeeded: cy)
-        let scale = unsafe UInt64(
-          truncatingIfNeeded: UInt128._exp10[unchecked: abs(delta)])
-        let (scaled, overflow) = (delta < 0 ? cy64 : cx64)
-          .multipliedReportingOverflow(by: scale)
-        if !overflow {
-          let a = delta < 0 ? cx64 : scaled
-          let b = delta < 0 ? scaled : cy64
-          let (q, r) = a.quotientAndRemainder(dividingBy: b)
-          let complement = b &- r
-          // At the midpoint, take the complement only for an odd quotient.
-          let adjust = !truncating && r &+ (q & 1) > complement
-          return Self(
-            sign: x._isSignMinus != adjust ? .minus : .plus,
-            exponentBitPattern: UInt(min(ex, ey)),
-            significandBitPattern: UInt128(adjust ? complement : r))
-        }
+    let x = self, y = divisor
+    // See `significandBitPattern`:
+    let cx = x.bitPattern & ((1 &<< 113) &- 1)
+    let cy = y.bitPattern & ((1 &<< 113) &- 1)
+    // See `exponentBitPattern`:
+    let ex = Int(truncatingIfNeeded: x.bitPattern &>> 113) & 0x3fff
+    let ey = Int(truncatingIfNeeded: y.bitPattern &>> 113) & 0x3fff
+    let delta = ex &- ey
+    if (cx | cy) <= 0xffff_ffff_ffff_ffff /* UInt64.max */
+      && max(ex, ey) <= 0x2fff // Neither combination field starts `0b11...`.
+      && delta.magnitude <= 19 && cy != 0
+    {
+      let cx64 = UInt64(truncatingIfNeeded: cx)
+      let cy64 = UInt64(truncatingIfNeeded: cy)
+      let scale = unsafe UInt64(
+        truncatingIfNeeded: UInt128._exp10[unchecked: abs(delta)])
+      let (scaled, overflow) = (delta < 0 ? cy64 : cx64)
+        .multipliedReportingOverflow(by: scale)
+      if !overflow {
+        let a = delta < 0 ? cx64 : scaled
+        let b = delta < 0 ? scaled : cy64
+        let (q, r) = a.quotientAndRemainder(dividingBy: b)
+        let complement = b &- r
+        // At the midpoint, take the complement only for an odd quotient.
+        let adjust = !truncating && r &+ (q & 1) > complement
+        return Self(
+          sign: x._isSignMinus != adjust ? .minus : .plus,
+          exponentBitPattern: UInt(min(ex, ey)),
+          significandBitPattern: UInt128(adjust ? complement : r))
       }
     }
 
-    guard x._isFiniteNonzero && y._isFiniteNonzero else {
+    return _remainderSlowPath(
+      truncating: truncating, dividingBy: divisor, &flags)
+  }
+
+  @inline(never)
+  internal func _remainderSlowPath(
+    truncating: Bool,
+    dividingBy divisor: Decimal128,
+    _ flags: inout DecimalFloatingPointStatusFlags
+  ) -> Decimal128 {
+    var x = self, y = divisor
+
+    // See `significandBitPattern`:
+    let cx = x.bitPattern & ((1 &<< 113) &- 1)
+    let cy = y.bitPattern & ((1 &<< 113) &- 1)
+    // See `exponentBitPattern`:
+    let ex = UInt(truncatingIfNeeded: x.bitPattern &>> 113) & 0x3fff
+    let ey = UInt(truncatingIfNeeded: y.bitPattern &>> 113) & 0x3fff
+    guard /* x._isFiniteNonzero && y._isFiniteNonzero */
+      max(ex, ey) <= 0x2fff // Neither combination field starts `0b11...`.
+      && cx != 0 && cy != 0 && cx < ._1e34 && cy < ._1e34
+    else {
       if x.isSignalingNaN {
         _raise(.invalid, in: &flags)
         x = x._quiet
@@ -1048,17 +1066,15 @@ extension Decimal128 {
       return x._isSignMinus ? -abs : abs
     }
 
-    let cy = y.significandBitPattern
-    let cx = x.significandBitPattern
     var isSignMinus = x._isSignMinus
     let e: UInt
-    var shift = Int(x.exponentBitPattern) &- Int(y.exponentBitPattern)
+    var shift = Int(ex) &- Int(ey)
     var residue: UInt128
 
     // Fast path for remainder dividing by powers of ten.
     let ctz = UInt64(truncatingIfNeeded: cy).trailingZeroBitCount
     if unsafe ctz <= 33 && cy == ._exp10[unchecked: ctz] {
-      let e = min(x.exponentBitPattern, y.exponentBitPattern)
+      let e = min(ex, ey)
       let n = ctz &- shift
       if n <= 0 {
         let abs = Self(bitPattern: UInt128(truncatingIfNeeded: e) &<< 113)
@@ -1083,7 +1099,7 @@ extension Decimal128 {
     }
 
     if shift < 0 {
-      e = x.exponentBitPattern
+      e = ex
       if -shift > 34 {
         // Both truncated and nearest quotient are zero.
         residue = cx
@@ -1109,7 +1125,7 @@ extension Decimal128 {
         }
       }
     } else {
-      e = y.exponentBitPattern
+      e = ey
       var cx_ = cx
       if shift > 0 {
         if shift >= 152 && cx_ >= cy {
