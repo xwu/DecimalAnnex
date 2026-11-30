@@ -116,6 +116,60 @@ extension Decimal128 {
     rounding rule: _DecimalFloatingPointRoundingRule,
     _ flags: inout DecimalFloatingPointStatusFlags
   ) -> Decimal128 {
+    // A fast path for certain 'everyday' values. Purely an optimization.
+    let z = self, x = lhs, y = rhs
+    // See `significandBitPattern`:
+    let cx = x.bitPattern & (1 &<< 113 &- 1)
+    let cy = y.bitPattern & (1 &<< 113 &- 1)
+    let cz = z.bitPattern & (1 &<< 113 &- 1)
+    // See `exponentBitPattern`:
+    let ex = Int(truncatingIfNeeded: x.bitPattern &>> 113) & 0x3fff
+    let ey = Int(truncatingIfNeeded: y.bitPattern &>> 113) & 0x3fff
+    let ez = Int(truncatingIfNeeded: z.bitPattern &>> 113) & 0x3fff
+    let exy = ex &+ ey &- 6176
+    let delta = exy &- ez
+    let sxy = x._isSignMinus != y._isSignMinus
+    if (cz | cx | cy) <= 0x7fff_ffff_ffff_ffff /* Int64.max */
+      && max(ez, max(ex, ey)) <= 0x2fff // No combination field starts `0b11...`.
+      && exy >= 0 && delta.magnitude <= 18
+    {
+      var cz64 = Int64(truncatingIfNeeded: cz)
+      let cx64 = Int64(truncatingIfNeeded: cx)
+      let cy64 = Int64(truncatingIfNeeded: cy)
+      var product1: Int64
+      let overflow1: Bool
+      (product1, overflow1) = cx64.multipliedReportingOverflow(by: cy64)
+      if sxy { product1 = 0 &- product1 }
+      if z._isSignMinus { cz64 = 0 &- cz64 }
+      let (hi, lo) = delta < 0 ? (cz64, product1) : (product1, cz64)
+      let scale = unsafe Int64(
+        truncatingIfNeeded: UInt128._exp10[unchecked: abs(delta)])
+      let (product2, overflow2) = hi.multipliedReportingOverflow(by: scale)
+      let (sum, overflow3) = product2.addingReportingOverflow(lo)
+      if !overflow1 && !overflow2 && !overflow3 {
+        if sum != 0 {
+          return Self(
+            sign: sum < 0 ? .minus : .plus,
+            exponentBitPattern: UInt(min(exy, ez)),
+            significandBitPattern: UInt128(sum.magnitude))
+        }
+        let isSignMinus = sxy == z._isSignMinus
+          ? sxy
+          : rule == .down  // Exact zero. See IEEE 754 §6.3.
+        let abs = Self(bitPattern: UInt128(min(exy, ez)) &<< 113)
+        return isSignMinus ? -abs : abs
+      }
+    }
+
+    return _addingProductSlowPath(lhs, rhs, rounding: rule, &flags)
+  }
+
+  @inline(never)
+  internal func _addingProductSlowPath(
+    _ lhs: Decimal128, _ rhs: Decimal128,
+    rounding rule: _DecimalFloatingPointRoundingRule,
+    _ flags: inout DecimalFloatingPointStatusFlags
+  ) -> Decimal128 {
     var z = self, x = lhs, y = rhs
 
     // See `significandBitPattern`:
@@ -127,48 +181,9 @@ extension Decimal128 {
     let exy = ex &+ ey &- 6176
     let sxy = x._isSignMinus != y._isSignMinus
 
-    // A fast path for certain 'everyday' values. Purely an optimization.
-    do {
-      let cz = z.bitPattern & (1 &<< 113 &- 1)
-      let ez = Int(truncatingIfNeeded: z.bitPattern &>> 113) & 0x3fff
-      let delta = exy &- ez
-
-      if (cz | cx | cy) <= 0x7fff_ffff_ffff_ffff /* Int64.max */
-        && max(ez, max(ex, ey)) <= 0x2fff // No combination field starts `0b11...`.
-        && exy >= 0 && delta.magnitude <= 18
-      {
-        var cz64 = Int64(truncatingIfNeeded: cz)
-        let cx64 = Int64(truncatingIfNeeded: cx)
-        let cy64 = Int64(truncatingIfNeeded: cy)
-        var product1: Int64
-        let overflow1: Bool
-        (product1, overflow1) = cx64.multipliedReportingOverflow(by: cy64)
-        if sxy { product1 = 0 &- product1 }
-        if z._isSignMinus { cz64 = 0 &- cz64 }
-        let (hi, lo) = delta < 0 ? (cz64, product1) : (product1, cz64)
-        let scale = unsafe Int64(
-          truncatingIfNeeded: UInt128._exp10[unchecked: abs(delta)])
-        let (product2, overflow2) = hi.multipliedReportingOverflow(by: scale)
-        let (sum, overflow3) = product2.addingReportingOverflow(lo)
-        if !overflow1 && !overflow2 && !overflow3 {
-          if sum != 0 {
-            return Self(
-              sign: sum < 0 ? .minus : .plus,
-              exponentBitPattern: UInt(min(exy, ez)),
-              significandBitPattern: UInt128(sum.magnitude))
-          }
-          let isSignMinus = sxy == z._isSignMinus
-            ? sxy
-            : rule == .down
-          let abs = Self(bitPattern: UInt128(min(exy, ez)) &<< 113)
-          return isSignMinus ? -abs : abs
-        }
-      }
-    }
-
     let smol = (cx | cy) <= 0xffff_ffff_ffff_ffff /* UInt64.max */
     guard z.isFinite /* && x._isFiniteNonzero && y._isFiniteNonzero */
-      && max(ex, ey) <= 0x2fff
+      && max(ex, ey) <= 0x2fff // Neither combination field starts `0b11...`.
       && cx != 0 && cy != 0
       && (smol || (cx < ._1e34 && cy < ._1e34))
     else {
