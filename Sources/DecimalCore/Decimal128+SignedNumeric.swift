@@ -306,42 +306,59 @@ extension Decimal128: AdditiveArithmetic {
     rounding rule: _DecimalFloatingPointRoundingRule,
     _ flags: inout DecimalFloatingPointStatusFlags
   ) -> Decimal128 {
-    var lhs = self, rhs = rhs
-
     // A fast path for certain 'everyday' values. Purely an optimization.
-    do {
-      // See `exponentBitPattern`:
-      let le = Int(truncatingIfNeeded: lhs.bitPattern &>> 113) & 0x3fff
-      let re = Int(truncatingIfNeeded: rhs.bitPattern &>> 113) & 0x3fff
-      let delta = le &- re
-      // See `significandBitPattern`:
-      if (lhs.bitPattern | rhs.bitPattern) & ((1 &<< 113) &- 1) <= 0xffff_ffff
-        && max(le, re) <= 0x2fff // Neither combination field starts `0b11...`.
-        && delta.magnitude <= 9
-      {
-        let x = Int64(UInt32(truncatingIfNeeded: lhs.bitPattern))
-        let y = Int64(UInt32(truncatingIfNeeded: rhs.bitPattern))
-        let x_ = lhs._isSignMinus ? 0 &- x : x
-        let y_ = rhs._isSignMinus ? 0 &- y : y
-        let (hi, lo) = delta < 0 ? (y_, x_) : (x_, y_)
-        let scale = unsafe Int64(
-          truncatingIfNeeded: UInt128._exp10[unchecked: abs(delta)])
-        let sum = hi &* scale &+ lo
-        if sum != 0 {
-          return Self(
-            sign: sum < 0 ? .minus : .plus,
-            exponentBitPattern: UInt(min(le, re)),
-            significandBitPattern: UInt128(sum.magnitude))
-        }
-        let isSignMinus = lhs._isSignMinus == rhs._isSignMinus
-          ? lhs._isSignMinus
-          : rule == .down
-        let abs = Self(bitPattern: UInt128(min(le, re)) &<< 113)
-        return isSignMinus ? -abs : abs
+    let lhs = self
+    // See `exponentBitPattern`:
+    let le = Int(truncatingIfNeeded: lhs.bitPattern &>> 113) & 0x3fff
+    let re = Int(truncatingIfNeeded: rhs.bitPattern &>> 113) & 0x3fff
+    let delta = le &- re
+    // See `significandBitPattern`:
+    if (lhs.bitPattern | rhs.bitPattern) & ((1 &<< 113) &- 1) <= 0xffff_ffff
+      && max(le, re) <= 0x2fff // Neither combination field starts `0b11...`.
+      && delta.magnitude <= 9
+    {
+      let x = Int64(UInt32(truncatingIfNeeded: lhs.bitPattern))
+      let y = Int64(UInt32(truncatingIfNeeded: rhs.bitPattern))
+      let x_ = lhs._isSignMinus ? 0 &- x : x
+      let y_ = rhs._isSignMinus ? 0 &- y : y
+      let (hi, lo) = delta < 0 ? (y_, x_) : (x_, y_)
+      let scale = unsafe Int64(
+        truncatingIfNeeded: UInt128._exp10[unchecked: abs(delta)])
+      let sum = hi &* scale &+ lo
+      if sum != 0 {
+        return Self(
+          sign: sum < 0 ? .minus : .plus,
+          exponentBitPattern: UInt(min(le, re)),
+          significandBitPattern: UInt128(sum.magnitude))
       }
+      let isSignMinus = lhs._isSignMinus == rhs._isSignMinus
+        ? lhs._isSignMinus
+        : rule == .down
+      let abs = Self(bitPattern: UInt128(min(le, re)) &<< 113)
+      return isSignMinus ? -abs : abs
     }
 
-    guard lhs._isFiniteNonzero && rhs._isFiniteNonzero else {
+    return _addingSlowPath(rhs, rounding: rule, &flags)
+  }
+
+  @inline(never)
+  internal func _addingSlowPath(
+    _ rhs: Decimal128,
+    rounding rule: _DecimalFloatingPointRoundingRule,
+    _ flags: inout DecimalFloatingPointStatusFlags
+  ) -> Decimal128 {
+    var lhs = self, rhs = rhs
+
+    // See `exponentBitPattern`:
+    let le = UInt(truncatingIfNeeded: lhs.bitPattern &>> 113) & 0x3fff
+    let re = UInt(truncatingIfNeeded: rhs.bitPattern &>> 113) & 0x3fff
+    // See `significandBitPattern`:
+    let lc = lhs.bitPattern & (1 &<< 113 &- 1)
+    let rc = rhs.bitPattern & (1 &<< 113 &- 1)
+    guard /* lhs._isFiniteNonzero && rhs._isFiniteNonzero */
+      max(le, re) <= 0x2fff // Neither combination field starts `0b11...`.
+      && lc != 0 && rc != 0 && lc < ._1e34 && rc < ._1e34
+    else {
       if lhs.isSignalingNaN {
         _raise(.invalid, in: &flags)
         lhs = lhs._quiet
@@ -394,11 +411,10 @@ extension Decimal128: AdditiveArithmetic {
         sign: lhs.sign, exponentBitPattern: e1, significandBitPattern: c1)
     }
 
-    var (e1, e2) = (lhs.exponentBitPattern, rhs.exponentBitPattern)
-
+    var (e1, e2) = (le, re)
     if e1 == e2 {
-      var c1 = lhs.significandBitPattern
-      let c2 = rhs.significandBitPattern
+      var c1 = lc
+      let c2 = rc
       // Compute `c1 + c2` if same sign,
       // or `abs(c1 - c2) = abs(~(~c1 + c2))` if not.
       let mask: UInt128 = lhs._isSignMinus == rhs._isSignMinus ? 0 : .max
@@ -437,15 +453,15 @@ extension Decimal128: AdditiveArithmetic {
       return isSignMinus ? -abs : abs
     }
 
+    var (c1, c2) = (lc, rc)
     if e1 < e2 {
       swap(&e1, &e2)
+      swap(&c1, &c2)
       swap(&lhs, &rhs)
     }
     let n = Int(e1 &- e2)
 
     var isSignMinus = lhs._isSignMinus
-    var c1 = lhs.significandBitPattern
-    let c2 = rhs.significandBitPattern
 
     if n <= 34 && c1 >= ._1e33 {
       // `lhs > rhs`, given `e1 > e2` and `c1` has 34 digits.
