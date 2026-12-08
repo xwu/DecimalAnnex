@@ -17,7 +17,10 @@ x + y == 3/10  // true
 It conforms to the standard library `FloatingPoint` protocol, making it usable in generic floating-point algorithms.
 
 The implementation is written in native Swift and has no dependency on Foundation.
-It has been tested (outside this repository) against published corpora, and it benchmarks favorably against reference implementations.
+It has been validated against a corpus of published test suites in a [companion repository][DecimalCheck],
+and it benchmarks favorably against reference implementations.
+
+[DecimalCheck]: https://github.com/xwu/DecimalCheck
 
 | 'Everyday' operands<br>(ns/op)[^1] | DecimalAnnex<br>`0d8a3a7` | Intel<br>2.0U5 | Boost<br>`215bbf0` | Go fork<br>`5032fd7` | Foundation<br>macOS 26.7 |
 |:-----------------------------------|--------------------------:|---------------:|-------------------:|---------------------:|-------------------------:|
