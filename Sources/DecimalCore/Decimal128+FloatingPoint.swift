@@ -75,7 +75,8 @@ extension Decimal128: FloatingPoint {
         c &+= 1
       }
     }
-    return Self(sign: sign, exponentBitPattern: e, significandBitPattern: c)
+    return Self(
+      bitPattern: (bitPattern & (1 &<< 127)) | (UInt128(e) &<< 113) | c)
   }
 
   @inlinable

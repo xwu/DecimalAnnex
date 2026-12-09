@@ -129,7 +129,7 @@ extension Decimal128 {
     let exy = ex &+ ey &- 6176
     let delta = exy &- ez
     let sxy = x._isSignMinus != y._isSignMinus
-    if (cz | cx | cy) <= 0x7fff_ffff_ffff_ffff /* Int64.max */
+    fastPath: if (cz | cx | cy) <= 0x7fff_ffff_ffff_ffff /* Int64.max */
       && max(ez, max(ex, ey)) <= 0x2fff // No combination field starts `0b11...`.
       && exy >= 0 && delta.magnitude <= 18
     {
@@ -139,26 +139,27 @@ extension Decimal128 {
       var product1: Int64
       let overflow1: Bool
       (product1, overflow1) = cx64.multipliedReportingOverflow(by: cy64)
+      guard !overflow1 else { break fastPath }
       if sxy { product1 = 0 &- product1 }
       if z._isSignMinus { cz64 = 0 &- cz64 }
       let (hi, lo) = delta < 0 ? (cz64, product1) : (product1, cz64)
       let scale = unsafe Int64(
         truncatingIfNeeded: UInt128._exp10[unchecked: abs(delta)])
       let (product2, overflow2) = hi.multipliedReportingOverflow(by: scale)
+      guard !overflow2 else { break fastPath }
       let (sum, overflow3) = product2.addingReportingOverflow(lo)
-      if !overflow1 && !overflow2 && !overflow3 {
-        if sum != 0 {
-          return Self(
-            sign: sum < 0 ? .minus : .plus,
-            exponentBitPattern: UInt(min(exy, ez)),
-            significandBitPattern: UInt128(sum.magnitude))
-        }
-        let isSignMinus = sxy == z._isSignMinus
-          ? sxy
-          : rule == .down  // Exact zero. See IEEE 754 §6.3.
-        let abs = Self(bitPattern: UInt128(min(exy, ez)) &<< 113)
-        return isSignMinus ? -abs : abs
+      guard !overflow3 else { break fastPath }
+      if sum != 0 {
+        return Self(
+          sign: sum < 0 ? .minus : .plus,
+          exponentBitPattern: UInt(min(exy, ez)),
+          significandBitPattern: UInt128(sum.magnitude))
       }
+      let isSignMinus = sxy == z._isSignMinus
+        ? sxy
+        : rule == .down  // Exact zero. See IEEE 754 §6.3.
+      let abs = Self(bitPattern: UInt128(min(exy, ez)) &<< 113)
+      return isSignMinus ? -abs : abs
     }
 
     return _addingProductSlowPath(lhs, rhs, rounding: rule, &flags)
