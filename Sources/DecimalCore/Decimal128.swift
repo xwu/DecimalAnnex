@@ -229,6 +229,11 @@ extension Decimal128 {
   }
 
   @inlinable
+  public static var ulpOfOne: Decimal128 {
+    Self(bitPattern: (6143 &<< 113) | 1)
+  }
+
+  @inlinable
   public static var leastNormalMagnitude: Decimal128 {
     Self(bitPattern: (33 &<< 113) | 1)
   }
@@ -236,6 +241,11 @@ extension Decimal128 {
   @inlinable
   public static var leastNonzeroMagnitude: Decimal128 {
     Self(bitPattern: 1)
+  }
+
+  @inlinable
+  public static var zero: Decimal128 {
+    Self()
   }
 
   /// The mathematical constant pi (π), approximately equal to 3.14159.
@@ -513,7 +523,9 @@ extension Decimal128: Hashable {
       if c < 0x2_0000_0000_0000 /* 2**49 */ {
         if c < 100_000_000_000_000 {
           let n = min(e, 13 &- c._commonLogarithm)
-          c &*= unsafe ._exp10[unchecked: n]
+          let scale =
+            unsafe UInt64(truncatingIfNeeded: UInt128._exp10[unchecked: n])
+          c = UInt128(UInt64(truncatingIfNeeded: c) &* scale)
           e &-= n
         } else {
           let q = UInt64(truncatingIfNeeded: c)

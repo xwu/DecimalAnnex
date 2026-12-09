@@ -144,8 +144,12 @@ extension UInt128 {
       return (self, 0)
     }
     let (multiplier, shift): (UInt128, Int) = UInt128._divisionBy1e[exponent]
+    // Halving the dividend keeps the reciprocal error small enough to give
+    // the same quotient as the following without using two variable shifts:
+    // `(self &>> exponent)._multipliedFullWidth(by: multiplier).high &>> shift`
     let q =
-      (self &>> exponent)._multipliedFullWidth(by: multiplier).high &>> shift
+      (self &>> 1)._multipliedFullWidth(by: multiplier).high
+        &>> (shift &+ exponent &- 1)
     let r = unsafe self &- q &* ._exp10[unchecked: exponent]
     return (q, r)
   }
@@ -176,9 +180,10 @@ extension UInt128 {
     // In this case, we want `⌊2**(128 + shift) / 5**exponent⌋` to underestimate
     // the quotient (and overestimate the remainder).
     multiplier &-= 1
-    // Rather than shift the dividend up front by `exponent` and then shift the
-    // quotient finally by `shift` as in the helper above, we shift the quotient
-    // by `shift + exponent`, since `divisor` is a multiple of `2**exponent`.
+    // Rather than shift the dividend up front by 1 and then shift the quotient
+    // finally by `shift + exponent - 1` as in the helper above, we do all the
+    // shifting (by `shift + exponent`) after multiplication, since `divisor`
+    // is a multiple of `2**exponent`.
     shift &+= exponent
     var (hi, mid) = dividend.high._multipliedFullWidth(by: multiplier)
     let (mid_, _) = dividend.low._multipliedFullWidth(by: multiplier)

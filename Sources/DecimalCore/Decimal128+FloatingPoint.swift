@@ -19,6 +19,24 @@ extension Decimal128: FloatingPoint {
   public static var radix: Int { 10 }
 
   @inlinable
+  public var floatingPointClass: FloatingPointClassification {
+    guard _isFiniteNonzero else {
+      if isNaN {
+        return isSignalingNaN ? .signalingNaN : .quietNaN
+      }
+      if isInfinite {
+        return _isSignMinus ? .negativeInfinity : .positiveInfinity
+      }
+      // `isZero`.
+      return _isSignMinus ? .negativeZero : .positiveZero
+    }
+    if isSubnormal {
+      return _isSignMinus ? .negativeSubnormal : .positiveSubnormal
+    }
+    return _isSignMinus ? .negativeNormal : .positiveNormal
+  }
+
+  @inlinable
   public var nextUp: Decimal128 {
     guard _isFiniteNonzero else {
       if isSignalingNaN {

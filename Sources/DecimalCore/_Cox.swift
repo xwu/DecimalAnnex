@@ -224,7 +224,7 @@ extension _Cox {
     }
 
     let (q, r) = u.quotientAndRemainder(dividingBy: 10)
-    let u_ = q | (r != 0 ? 1 : 0) | (u & 1)
+    let u_ = q | (r != 0 ? 1 : 0)
     return (round(isSignMinus: isSignMinus, u_, rule), 1 &- p, u_ & 3 != 0)
   }
 
