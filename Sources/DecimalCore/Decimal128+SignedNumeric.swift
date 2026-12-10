@@ -164,11 +164,11 @@ extension Decimal128 {
       _ flags: inout DecimalFloatingPointStatusFlags
   ) -> Decimal128 {
     var e = biasedExponent
-    let pe = min(12287, max(0, preferredBiasedExponent ?? e))
     let (hi, lo) = significand
     assert(!sticky || (hi, lo) >= (0, ._1e34))
     assert((hi, lo) < UInt128._1e34.multipliedFullWidth(by: ._exp10[35]))
     if (hi, lo) == (0, 0) {
+      let pe = min(12287, max(0, preferredBiasedExponent ?? biasedExponent))
       let abs = Self(bitPattern: UInt128(truncatingIfNeeded: pe) &<< 113)
       return isSignMinus ? -abs : abs
     }
@@ -187,22 +187,22 @@ extension Decimal128 {
       return isSignMinus ? -abs : abs
     }
 
-    // Per IEEE 754, detect tininess (i.e., underflow) before rounding.
-    let isTiny: Bool = if e < -35 {
+    // Per IEEE 754, detect tininess before rounding.
+    let isTinyAndMaybeInexact: Bool = if e >= 0 {
+      false // Exact even if tiny.
+    } else if e < -35 {
       true
     } else if e < -5 {
       unsafe hi == 0 || (hi, lo) <
         UInt128._exp10[unchecked: -e]._multipliedFullWidth(by: ._1e33)
-    } else if e < 33 {
-      unsafe hi == 0 && lo < ._exp10[unchecked: 33 &- e]
     } else {
-      false
+      unsafe hi == 0 && lo < ._exp10[unchecked: 33 &- e]
     }
 
     // Remove decimal digits from intermediate result, if necessary.
     var divisor, quo, rem: UInt128
     var sticky = sticky
-    if isTiny {
+    if isTinyAndMaybeInexact {
       if e < -38 {
         let (q, r) =
           UInt128._quotientAndRemainder(fullWidth: (hi, lo), dividingBy1e: 38)
@@ -211,15 +211,12 @@ extension Decimal128 {
         divisor = ._exp10[n]
         (quo, rem) = q._quotientAndRemainder(dividingBy1e: n)
         e = 0
-      } else if e < 0 {
+      } else {
         let n = -e
         divisor = unsafe ._exp10[unchecked: n]
         (quo, rem) =
           UInt128._quotientAndRemainder(fullWidth: (hi, lo), dividingBy1e: n)
         e = 0
-      } else {
-        divisor = 1
-        (quo, rem) = (lo, 0)
       }
     } else if hi != 0 || lo >= ._1e34 {
       // See explanatory comment in `UInt128._commonLogarithm`.
@@ -248,6 +245,7 @@ extension Decimal128 {
     let inexact = rem != 0 || sticky
     if !inexact {
       // Select exact cohort before checking for overflow.
+      let pe = min(12287, max(0, preferredBiasedExponent ?? biasedExponent))
       _select(
         biasedExponent: &e,
         nonzeroSignificand: &quo,
@@ -288,7 +286,7 @@ extension Decimal128 {
       quo = ._1e33
       e &+= 1
     }
-    if isTiny {
+    if isTinyAndMaybeInexact {
       _raise(.underflowInexact, in: &flags)
     } else {
       _raise(.inexact, in: &flags)

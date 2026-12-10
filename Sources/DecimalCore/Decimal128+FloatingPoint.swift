@@ -113,16 +113,14 @@ extension Decimal128: FloatingPoint {
 
   @inlinable
   public var exponent: Int {
-    guard isFinite else {
+    // See `exponentBitPattern` and `significandBitPattern`.
+    let e = Int(truncatingIfNeeded: bitPattern &>> 113) & 0x3fff
+    let c = bitPattern & (1 &<< 113 &- 1)
+    guard e <= 0x2fff && c != 0 && c < ._1e34 else {
       _signal(.invalid)
-      return .max
+      return e < 0x3c00 ? .min : .max
     }
-    guard !isZero else {
-      _signal(.invalid)
-      return .min
-    }
-    return Int(exponentBitPattern) &- 6176 &+
-      significandBitPattern._commonLogarithm
+    return e &- 6176 &+ c._commonLogarithm
   }
 
   @inlinable
