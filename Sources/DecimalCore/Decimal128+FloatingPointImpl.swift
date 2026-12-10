@@ -775,10 +775,18 @@ extension Decimal128 {
     let pow10 = unsafe ctz1 <= 33 && rc == ._exp10[unchecked: ctz1]
 
     if smol && !pow10 {
+      @inline(always)
+      func quotientIfExactDividingBy5(_ x: UInt64) -> UInt64? {
+        let m: UInt64 = 0xCCCC_CCCC_CCCC_CCCD // Inverse of 5 (mod 2**64).
+        let q = x &* m
+        guard q <= 3689348814741910323 /* UInt64.max / 5 */ else { return nil }
+        return q
+      }
+
       var y = rc64 &>> ctz1
       var fives1 = 0
-      while y % 5 == 0 {
-        y /= 5
+      while let q = quotientIfExactDividingBy5(y) {
+        y = q
         fives1 &+= 1
       }
       // Now, `rc64 = (2 ** ctz1) * (5 ** fives1) * y`,
@@ -790,8 +798,8 @@ extension Decimal128 {
         let ctz2 = lc64.trailingZeroBitCount
         var x = lc64
         var fives2 = 0
-        while x % 5 == 0 {
-          x /= 5
+        while let q = quotientIfExactDividingBy5(x) {
+          x = q
           fives2 &+= 1
         }
         let digitCount = max(ctz1 &- ctz2, fives1 &- fives2)
@@ -1103,22 +1111,27 @@ extension Decimal128 {
       e = ex
       if -shift > 34 {
         // Both truncated and nearest quotient are zero.
-        residue = cx
+        residue = cx // Or, `return x`.
       } else {
         let (hi, lo) = cy._multipliedFullWidth(by1e: -shift)
         if hi != 0 {
-          residue = cx
-        } else if truncating {
-          residue = cx % lo
+          // Both truncated and nearest quotient are zero.
+          return x
+        }
+        if truncating {
+          if cx < lo { return x }
+          // `residue = cx % lo`
+          (_, residue) =
+            UInt128._quotientAndRemainder(fullWidth: (0, cx), dividingBy: lo)
         } else {
           let quo: UInt128
           if cx < lo {
             (quo, residue) = (0, cx)
           } else {
+            // `(quo, residue) = cx.quotientAndRemainder(dividingBy: lo)`
             (quo, residue) =
               UInt128._quotientAndRemainder(fullWidth: (0, cx), dividingBy: lo)
           }
-          // `(quo, residue) = cx.quotientAndRemainder(dividingBy: lo)`
           let complement = lo &- residue
           let adjust = residue &+ (quo & 1) > complement
           residue = adjust ? complement : residue
