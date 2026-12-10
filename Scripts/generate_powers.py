@@ -98,6 +98,9 @@ def table_entries():
     for a in anchors:
         value, shift = scaled_power(a, 384)
         limbs = subtractive(value, 3)
+        # Our algorithm to reconstruct powers from the coarse table
+        # requires each entry to have a nonzero low limb.
+        assert limbs[-1] != 0
         coarse[a] = limbs, shift
     return direct, coarse
 

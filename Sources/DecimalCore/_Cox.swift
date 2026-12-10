@@ -23,41 +23,38 @@ extension _Cox {
     var (hi, mid, lo) = unsafe _cox_coarse_pow10[unchecked: q]
     let fine = unsafe _cox_direct_pow10[unchecked: r &+ 357].0
 
-    // Multiply.
-    let a = lo.multipliedFullWidth(by: fine)
+    let ah = lo.multipliedFullWidth(by: fine).high
     let b = mid.multipliedFullWidth(by: fine)
     let c = hi.multipliedFullWidth(by: fine)
-    // Form the positive correction product `((mid << 128) + lo) * fine`.
+    // Form the upper two limbs of the positive correction product
+    // `((mid << 128) + lo) * fine`.
     let carry: Bool
-    (lo, carry) = b.low.addingReportingOverflow(a.high)
+    (lo, carry) = b.low.addingReportingOverflow(ah)
     mid = b.high &+ (carry ? 1 : 0)
-    // Subtract the correction product from `(hi * fine) << 256`.
-    let borrow1 = a.low != 0
-    let borrow2 = lo != 0 || borrow1
-    lo = (0 &- lo) &- (borrow1 ? 1 : 0)
-    let borrow3: Bool
-    (mid, borrow3) = c.low.subtractingReportingOverflow(mid)
-    let borrow4: Bool
-    (mid, borrow4) = mid.subtractingReportingOverflow(borrow2 ? 1 : 0)
-    hi = c.high &- (borrow3 || borrow4 ? 1 : 0)
 
-    // The 511- or 512-bit product is `(hi, mid, lo, 0 &- a.low)`.
-    // Extract its leading 256 bits.
-    let upper: UInt128
-    let lower: UInt128
-    let sticky: Bool
+    // Subtract the correction product from `(hi * fine) << 256`.
+    //
+    // Since `fine` is nonzero and since every entry in the coarse table has
+    // a nonzero low limb, we know the full correction product has at most 254
+    // trailing zero bits.
+    //
+    // Since subtraction must borrow into `mid`, we can add `~mid` to `c.low`
+    // instead of subtracting `mid` and then subtracting 1.
+    let carry_: Bool
+    (mid, carry_) = c.low.addingReportingOverflow(~mid)
+    hi = c.high &- (carry_ ? 0 : 1)
+
+    // Extract the leading 256 bits of the product and round up.
+    //
+    // The discarded 255 or 256 bits always include at least one set bit,
+    // so the subtractive representation of the rounded result is
+    // `(upper + 1, ~lower)`.
     if hi & (1 &<< 127) != 0 {
-      upper = hi
-      lower = mid
-      sticky = lo != 0 || a.low != 0
-    } else {
-      upper = hi &<< 1 | mid &>> 127
-      lower = mid &<< 1 | lo &>> 127
-      sticky = lo & ((1 &<< 127) &- 1) != 0 || a.low != 0
+      return (hi &+ 1, ~mid)
     }
-    return (
-      upper &+ ((lower != 0 || sticky) ? 1 : 0),
-      (0 &- lower) &- (sticky ? 1 : 0))
+    let upper = hi &<< 1 | mid &>> 127
+    let lower = mid &<< 1 | ~lo &>> 127
+    return (upper &+ 1, ~lower)
   }
 
   @inlinable
