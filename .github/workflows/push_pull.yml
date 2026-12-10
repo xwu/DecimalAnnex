@@ -20,6 +20,6 @@ jobs:
     steps:
     - uses: actions/checkout@v7
     - name: Build
-      run: swift build -v --disable-default-traits
+      run: swift build -v --disable-default-traits --traits FoundationInterop
     - name: Run tests
-      run: swift test -v --disable-default-traits
+      run: swift test -v --disable-default-traits --traits FoundationInterop

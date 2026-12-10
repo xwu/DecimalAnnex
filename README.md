@@ -17,7 +17,8 @@ x + y == 3/10  // true
 It conforms to the standard library `FloatingPoint` protocol, making it usable in generic floating-point algorithms.
 
 The implementation is written in native Swift and has no dependency on Foundation.
-It has been validated against a corpus of published test suites in a [companion repository][DecimalCheck],
+(Conversions to and from `Foundation.Decimal` are made available by enabling the package trait `FoundationInterop`.)
+The implementation has been validated against a corpus of published test suites in a [companion repository][DecimalCheck],
 and it benchmarks favorably against reference implementations.
 
 [DecimalCheck]: https://github.com/xwu/DecimalCheck

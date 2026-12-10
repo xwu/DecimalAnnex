@@ -14,9 +14,18 @@ let package = Package(
       targets: ["DecimalAnnex"]),
   ],
   traits: [
-    "CompliantPayload",
-    "ConsensusNaN",
-    "Macros",
+    .trait(
+      name: "CompliantPayload",
+      description: "Interpret NaN payloads according to the IEEE 754 specification during conversion between decimal and binary floating-point formats."),
+    .trait(
+      name: "ConsensusNaN",
+      description: "Preserve the sign of NaNs propagated by subtraction from right-hand-side operands."),
+    .trait(
+      name: "FoundationInterop",
+      description: "Enable conversions between 'Decimal128' and 'Foundation.Decimal'."),
+    .trait(
+      name: "Macros",
+      description: "Enable the '#Decimal128' macro to create values using decimal literals."),
     .default(enabledTraits: ["Macros"]),
   ],
   dependencies: [
