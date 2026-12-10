@@ -369,7 +369,9 @@ extension Decimal128 {
   ///   - other: The value to use for comparing quantums with this value.
   @inlinable
   public func hasSameQuantum(as other: Decimal128) -> Bool {
-    guard isFinite && other.isFinite else {
+    guard /* isFinite && other.isFinite */
+      max(_combinationBitPattern, other._combinationBitPattern) < 0x1e000
+    else {
       return bitPattern & Self.nan.bitPattern ==
         other.bitPattern & Self.nan.bitPattern
     }

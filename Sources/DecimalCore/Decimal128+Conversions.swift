@@ -395,13 +395,7 @@ extension Decimal128 {
     let (d, p, inexact) =
       _Cox.short(m, e, precision: format.precision, emin: format.emin)
     guard d < ._1e34 && p >= -6176 && p <= 6111 else { return nil }
-    if let inexact {
-      if inexact { _raise(.inexact, in: &flags) }
-    } else {
-      // This is a somewhat costly check.
-      let u = _Cox.uscale(m, _Cox.prescale(e, -p))
-      if u != d &<< 2 { _raise(.inexact, in: &flags) }
-    }
+    if inexact { _raise(.inexact, in: &flags) }
     self.init(
       sign: source.sign,
       exponentBitPattern: UInt(p &+ 6176),

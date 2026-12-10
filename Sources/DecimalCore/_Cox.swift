@@ -234,7 +234,7 @@ extension _Cox {
     _ e: Int,
     precision: Int,
     emin: Int
-  ) -> (d: UInt128, p: Int, inexact: Bool?) {
+  ) -> (d: UInt128, p: Int, inexact: Bool) {
     assert(m & (1 &<< 127) != 0 && (2...113).contains(precision))
     let tiny = emin &- (precision &- 1)
     let z = max(128 &- precision, tiny &- e)
@@ -259,17 +259,24 @@ extension _Cox {
     let dhi = (uscale(hi, (pm, s)) &- odd) &>> 2
 
     var d = dhi / 10
+    let q: Int
     if d &* 10 >= dlo {
-      let (c, q) = trimZeros(d, -(p &- 1))
-      return (c, q, nil)
-    }
-    d = dlo
-    if dlo < dhi {
+      (d, q) = trimZeros(d, 1 &- p)
+    } else if dlo < dhi {
       let u = uscale(m, (pm, s))
-      d = round(u)
-      return (d, -p, u & 3 != 0)
+      return (round(u), -p, u & 3 != 0)
+    } else {
+      (d, q) = (dlo, -p)
     }
-    return (d, -p, nil)
+    // If `q <= 0`, check whether the binary input lies on the decimal grid;
+    // that is, whether `m * 2**e` is a multiple of `10**q`.
+    //
+    // If `q > 0`, check whether the decimal candidate lies on the binary grid;
+    // that is, whether `d * 10**q` is a multiple of `2**(e + z)`.
+    let inexact = q <= 0
+      ? e &+ m.trailingZeroBitCount < q
+      : q &+ d.trailingZeroBitCount < e &+ z
+    return (d, q, inexact)
   }
 
   @inlinable

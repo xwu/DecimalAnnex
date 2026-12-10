@@ -1335,12 +1335,10 @@ extension Decimal128 {
     var k = 33 &- (1233 &* (127 &- c.leadingZeroBitCount)) &>> 12
     k &+= (Int(e) &- k &- 33) & 1
     c &*= unsafe ._exp10[unchecked: k]
-    let (n, c_) =
-      if c >= ._1e34 &* 10 {
-        (k &+ 31, c._multipliedFullWidth(by: ._1e33 / 100))
-      } else {
-        (k &+ 33, c._multipliedFullWidth(by: ._1e33))
-      }
+    let (n, scale): (Int, UInt128) = c >= ._1e34 &* 10
+      ? (k &+ 31, ._1e33 / 100)
+      : (k &+ 33, ._1e33)
+    let c_ = c._multipliedFullWidth(by: scale)
     var e_ = (Int(e) &+ 6176 &- n) &>> 1
 
     // Choose `j` such that `c_ / 2**(2*j)` is in [1, 4).
@@ -1470,7 +1468,7 @@ extension Decimal128 {
       let divisor =
         unsafe UInt64(truncatingIfNeeded: UInt128._exp10[unchecked: -q])
       let (quo, rem) = c.quotientAndRemainder(dividingBy: divisor)
-      return finish(quo, rem, max(1, divisor &>> 1))
+      return finish(quo, rem, (divisor &+ 1) &>> 1)
     }
 
     guard e <= 0x2fff && c < ._1e34 /* isFinite && isCanonical */ else {
