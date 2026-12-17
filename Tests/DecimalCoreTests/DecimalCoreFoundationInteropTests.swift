@@ -6,22 +6,21 @@ import DecimalCore
 struct DecimalCoreFoundationInteropTests {
   @Test
   @available(anyAppleOS 26.0, *)
-  func `compact result after exact conversion`() {
-    // The Foundation description has 127 trailing zeros.
-    let source = Decimal(string: "1e127")!
-    let expected = Decimal128("1e127")!.bitPattern
+  func `compacting conversion at exponent ceiling`() {
+    let source = Decimal(string: "10e127")!
+    let expected = Decimal128("10e127")!.bitPattern
     #expect(Decimal128(compacting: source).bitPattern == expected)
     #expect(Decimal128(exactly: source)?.bitPattern == expected)
   }
 
   @Test
   @available(anyAppleOS 26.0, *)
-  func `compact result and accumulated flags after rounding`() {
+  func `rounded significand and accumulated flags`() {
     // The source is halfway between `1e34` and `1e34 + 10`.
     let source = Decimal(string: "10000000000000000000000000000000005")!
     var flags: DecimalFloatingPointStatusFlags = [.divisionByZero]
     let nearest = Decimal128(compacting: source, &flags)
-    #expect(nearest.bitPattern == Decimal128("1e34")!.bitPattern)
+    #expect(nearest.bitPattern == Decimal128("1000000000000000000000000000000000e1")!.bitPattern)
     #expect(flags == [.divisionByZero, .inexact])
     #expect(Decimal128(exactly: source) == nil)
 

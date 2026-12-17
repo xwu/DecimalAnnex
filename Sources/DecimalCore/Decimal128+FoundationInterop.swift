@@ -13,30 +13,33 @@ extension Decimal128 {
     _rounding rule: _DecimalFloatingPointRoundingRule,
     _ flags: inout DecimalFloatingPointStatusFlags
   ) {
-    let x = Self(source.description, _rounding: rule, &flags)!
-    guard x._isFiniteNonzero else {
-      self = x.isFinite ? .zero : x
+    guard !source.isNaN else {
+      self = .nan
       return
     }
-    // Compact even trailing zeros introduced by rounding
-    // rather than preserving the written quantum.
-    var e = Int(x.exponentBitPattern)
-    var c = x.significandBitPattern
+    guard !source.isZero else {
+      self = .zero
+      return
+    }
+    var e = source.exponent + 6176
+    var c = UInt128(source.significand.description)!
     Self._select(
       biasedExponent: &e,
       nonzeroSignificand: &c,
-      boundedPreferredBiasedExponent: 12287)
-    self.init(
-      sign: x.sign,
-      exponentBitPattern: UInt(e),
-      significandBitPattern: c)
+      boundedPreferredBiasedExponent: 127 + 6176)
+    self = ._pack(
+      isSignMinus: source.sign == .minus,
+      biasedExponent: e,
+      significand: (0, c),
+      rule,
+      &flags)
   }
 
-  /// Creates a compact decimal floating-point value from a Foundation decimal.
+  /// Creates a decimal floating-point value from the compacted representation
+  /// of a Foundation decimal.
   ///
   /// The result is rounded if needed to the nearest representable value
-  /// (ties to even). Trailing zeros are removed from the integer significand
-  /// of a finite nonzero result.
+  /// (ties to even).
   ///
   /// - Parameter source: The Foundation decimal value to convert.
   @inline(always)
@@ -46,12 +49,11 @@ extension Decimal128 {
     self.init(source, _rounding: .toNearestOrEven, &flags)
   }
 
-  /// Creates a compact decimal floating-point value from a Foundation decimal,
-  /// accumulating status flags.
+  /// Creates a decimal floating-point value from the compacted representation
+  /// of a Foundation decimal, accumulating status flags.
   ///
   /// The result is rounded if needed to the nearest representable value
-  /// (ties to even). Trailing zeros are removed from the integer significand
-  /// of a finite nonzero result.
+  /// (ties to even).
   ///
   /// - Parameters:
   ///   - source: The Foundation decimal value to convert.
@@ -65,10 +67,10 @@ extension Decimal128 {
     self.init(source, _rounding: .toNearestOrEven, &flags)
   }
 
-  /// Creates a compact decimal floating-point value from a Foundation decimal.
+  /// Creates a decimal floating-point value from the compacted representation
+  /// of a Foundation decimal.
   ///
-  /// The result is rounded if needed using `rule`. Trailing zeros are removed
-  /// from the integer significand of a finite nonzero result.
+  /// The result is rounded if needed using `rule`.
   ///
   /// - Parameters:
   ///   - source: The Foundation decimal value to convert.
@@ -83,11 +85,10 @@ extension Decimal128 {
     self.init(source, _rounding: .init(rule), &flags)
   }
 
-  /// Creates a compact decimal floating-point value from a Foundation decimal,
-  /// accumulating status flags.
+  /// Creates a decimal floating-point value from the compacted representation
+  /// of a Foundation decimal, accumulating status flags.
   ///
-  /// The result is rounded if needed using `rule`. Trailing zeros are removed
-  /// from the integer significand of a finite nonzero result.
+  /// The result is rounded if needed using `rule`.
   ///
   /// - Parameters:
   ///   - source: The Foundation decimal value to convert.
@@ -103,11 +104,9 @@ extension Decimal128 {
     self.init(source, _rounding: .init(rule), &flags)
   }
 
-  /// Creates a compact decimal floating-point value from a Foundation decimal
-  /// if it can be represented exactly.
+  /// Creates a decimal floating-point value from the compacted representation
+  /// of a Foundation decimal, if it can be represented exactly.
   ///
-  /// For an exact finite nonzero result, trailing zeros are removed from the
-  /// integer significand.
   /// If `source` is NaN or can't be represented exactly after conversion,
   /// the result is `nil`.
   ///
@@ -169,7 +168,7 @@ extension Decimal {
     self = Self._convert(source, rounding: .toNearestOrEven).result
   }
 
-  /// Creates a Foundation decimal from a decimal floating-point value
+  /// Creates a Foundation decimal from a decimal floating-point value,
   /// if it can be represented exactly.
   ///
   /// If `source` is not finite or can't be represented exactly after
