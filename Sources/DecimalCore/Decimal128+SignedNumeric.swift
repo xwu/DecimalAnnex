@@ -464,7 +464,7 @@ extension Decimal128: AdditiveArithmetic {
         let y = Int64(truncatingIfNeeded: c2)
         let sum =
           (lhs._isSignMinus ? 0 &- x : x) &+ (rhs._isSignMinus ? 0 &- y : y)
-        let isSignMinus = rule == .down ? sum <= 0  : sum < 0 // See IEEE 754 §6.3.
+        let isSignMinus = rule == .down ? sum <= 0 : sum < 0 // See IEEE 754 §6.3.
         let abs = Self(bitPattern: UInt128(e1) &<< 113 | UInt128(sum.magnitude))
         return isSignMinus ? -abs : abs
       }

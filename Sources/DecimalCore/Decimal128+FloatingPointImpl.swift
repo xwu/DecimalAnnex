@@ -249,84 +249,70 @@ extension Decimal128 {
     let sameSign = sxy == z._isSignMinus
     if cz != 0 {
       let n = ez &- exy
-      if n >= 69 {
-        let logcz = cz._commonLogarithm
+      distant: if n >= 69 {
         // Without computing the product `cxy`, we know it has at most 68
-        // digits, and hence `log10(cxy)` is at most 67.
-        let minDelta = n &+ logcz &- 67
-        if minDelta >= 35 {
-          // Inexact.
-          var e = max(0, ez &+ logcz &- 33)
-          var c = unsafe cz &* ._exp10[unchecked: ez &- e]
-          let isTiny = e == 0 && (sameSign ? c < ._1e33 : c <= ._1e33)
-          if sameSign {
-            let nextAway: Bool =
-              switch rule {
-              case .toNearestOrEven, .toNearestOrAwayFromZero:
-                false
-              case .towardZero:
-                false
-              case .awayFromZero:
-                true
-              case .down:
-                sxy
-              case .up:
-                !sxy
-              @unknown default:
-                fatalError("Unknown rounding rule.")
-              }
-            if nextAway {
-              if c == ._1e34 &- 1 {
-                if e == 12287 {
-                  _raise(.overflowInexact, in: &flags)
-                  return sxy ? -.infinity : .infinity
-                }
-                c = ._1e33
-                e &+= 1
-              } else {
-                c &+= 1
-              }
-            }
-          } else {
-            let nextToward: Bool
-            switch rule {
-            case .toNearestOrEven, .toNearestOrAwayFromZero:
-              if minDelta == 35 && c == ._1e33 && e != 0 {
-                let _5e33: UInt128 = ._1e34 &>> 1
-                nextToward = cx > _5e33 && cy > _5e33 &&
-                  cx._multipliedFullWidth(by: cy) >
-                    _5e33._multipliedFullWidth(by: ._1e34)
-              } else {
-                nextToward = false
-              }
-            case .towardZero:
-              nextToward = true
-            case .awayFromZero:
-              nextToward = false
-            case .down:
-              nextToward = sxy
-            case .up:
-              nextToward = !sxy
-            @unknown default:
-              fatalError("Unknown rounding rule.")
-            }
-            if nextToward {
-              if c == ._1e33 && e != 0 {
-                c = ._1e34 &- 1
-                e &-= 1
-              } else {
-                c &-= 1
-              }
-            }
-          }
-          let abs = Self(bitPattern: UInt128(truncatingIfNeeded: e) &<< 113 | c)
-          if isTiny {
-            _raise(.underflowInexact, in: &flags)
-          } else {
-            _raise(.inexact, in: &flags)
-          }
-          return z._isSignMinus ? -abs : abs
+        // digits, and hence `floor(log10(cxy))` is at most 67.
+        let minDelta: Int
+        var e = ez
+        var c = cz
+        if cz >= ._1e33 {
+          minDelta = n &- 34
+        } else {
+          let logcz = cz._commonLogarithm
+          minDelta = n &+ logcz &- 67
+          guard minDelta >= 35 else { break distant }
+          e = max(0, ez &+ logcz &- 33)
+          c = unsafe cz &* ._exp10[unchecked: ez &- e]
         }
+        // Inexact.
+        let isTiny = e == 0 && (c < ._1e33 || (c == ._1e33 && !sameSign))
+        let _5e33: UInt128 = ._1e34 &>> 1
+        let nextAwayOrToward: Bool =
+          switch rule {
+          case .toNearestOrEven, .toNearestOrAwayFromZero:
+            minDelta == 35 && c == ._1e33 && e != 0 && !sameSign
+              && cx > _5e33 && cy > _5e33
+              && cx._multipliedFullWidth(by: cy) >
+                _5e33._multipliedFullWidth(by: ._1e34)
+          case .towardZero:
+            !sameSign
+          case .awayFromZero:
+            sameSign
+          case .down:
+            sxy
+          case .up:
+            !sxy
+          @unknown default:
+            fatalError("Unknown rounding rule.")
+          }
+        if nextAwayOrToward {
+          if sameSign {
+            if c == ._1e34 &- 1 {
+              if e == 12287 {
+                _raise(.overflowInexact, in: &flags)
+                return sxy ? -.infinity : .infinity
+              }
+              c = ._1e33
+              e &+= 1
+            } else {
+              c &+= 1
+            }
+          } else {
+            if c == ._1e33 && e != 0 {
+              c = ._1e34 &- 1
+              e &-= 1
+            } else {
+              c &-= 1
+            }
+          }
+        }
+        let abs = Self(bitPattern: UInt128(truncatingIfNeeded: e) &<< 113 | c)
+        if isTiny {
+          _raise(.underflowInexact, in: &flags)
+        } else {
+          _raise(.inexact, in: &flags)
+        }
+        return z._isSignMinus ? -abs : abs
       }
     }
 
@@ -360,25 +346,28 @@ extension Decimal128 {
     var c: (high: UInt128, low: UInt128)
     var sticky = false
     let n_ = ez &- exy
-    if n_ >= 0 && (n_ <= 34 || n_ &+ cz._commonLogarithm <= 67) {
+    if unsafe n_ >= 0 && (n_ <= 34 || cz < ._exp10[unchecked: max(0, 68 &- n_)])
+    {
       let cz_ = unsafe n_ <= 38
         ? cz._multipliedFullWidth(by: ._exp10[unchecked: n_])
         : (cz &* ._exp10[unchecked: n_ &- 34])._multipliedFullWidth(by: ._1e34)
       // Compute `cxy + cz_` if same sign,
-      // or `abs(cxy - cz_) = abs(~(~cxy + cz_))` if not.
+      // or `~cxy + cz_ = cz_ - cxy - 1` if not.
+      //
+      // In the latter case, complement the sum if `cxy >= cz_`,
+      // or increment by one if `cxy < cz_` (and flip the sign of the result).
       let mask: UInt128 = sameSign ? 0 : .max
-      let carry: Bool
-      (c.low, carry) = (cxy.low ^ mask).addingReportingOverflow(cz_.low)
-      c.low ^= mask
-      c.high = ((cxy.high ^ mask) &+ cz_.high &+ (carry ? 1 : 0)) ^ mask
-      let complement = Int128(bitPattern: c.high) < 0
-      if complement {
-        c.high = ~c.high &+ (c.low == 0 ? 1 : 0)
-        c.low = 0 &- c.low
-      }
+      var carry: Bool
+      let lo: UInt128
+      (lo, carry) = (cxy.low ^ mask).addingReportingOverflow(cz_.low)
+      let hi = (cxy.high ^ mask) &+ (carry ? 1 : 0) &+ cz_.high
+      let complement: UInt128 = Int128(bitPattern: hi) < 0 ? .max : 0
+      let increment = (mask & ~complement) & 1
+      (c.low, carry) = (lo ^ complement).addingReportingOverflow(increment)
+      c.high = (hi ^ complement) &+ (carry ? 1 : 0)
       isSignMinus = c == (0, 0)
         ? rule == .down // Exact zero. See IEEE 754 §6.3.
-        : sxy != complement
+        : sxy != (increment != 0)
       return ._pack(
         isSignMinus: isSignMinus,
         biasedExponent: exy,
